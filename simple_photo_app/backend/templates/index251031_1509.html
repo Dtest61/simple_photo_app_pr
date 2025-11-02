@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>写真アップロード</title>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+  <style>
+    :root{
+      --btn-h: 64px;
+      --btn-font: 20px;
+      --btn-radius: 12px;
+      --pad-x: 24px;
+    }
+    body { font-family: system-ui, sans-serif; margin: 40px 16px; text-align: center; }
+    h1 { font-size: 28px; margin-bottom: 10px; }
+
+    /* 統一ボタン */
+    .btn{
+      display:inline-flex; align-items:center; justify-content:center;
+      height: var(--btn-h); padding: 0 var(--pad-x);
+      font-size: var(--btn-font); font-weight:600;
+      border:none; border-radius: var(--btn-radius); color:#fff; cursor:pointer;
+      min-width: 320px; box-shadow: 0 2px 0 rgba(0,0,0,.08);
+      transition: transform .02s ease;
+    }
+    .btn:active{ transform: translateY(1px); }
+    .btn--primary{ background:#2196f3; }
+    .btn--success{ background:#4caf50; }
+    .btn--danger{  background:#e53935; min-width: 120px; height: 40px; font-size: 16px; padding: 0 12px; }
+    .btn--outline{
+      background:#fff; color:#333; border:2px solid #d0d0d0;
+      min-width: 120px; height: 40px; font-size: 16px; padding: 0 12px;
+    }
+
+    .message{ margin: 10px auto 6px; font-size: 16px; color:#2e7d32; }
+
+    /* ギャラリー */
+    .gallery { margin-top: 16px; display:flex; flex-wrap:wrap; gap:14px; justify-content:center; }
+    .card { width: 220px; padding:8px; border:1px solid #ddd; border-radius:10px; }
+    .card img { width:100%; height:auto; border-radius:8px; box-shadow:0 0 5px #aaa; cursor:zoom-in; }
+    .card-actions{ display:flex; flex-direction:column; gap:6px; margin-top:8px; }
+
+    /* 進捗バー */
+    .progress { margin: 10px auto; width: 80%; height: 10px; background:#eee; border-radius:6px; overflow:hidden; }
+    .bar{ height:100%; width:0%; background:#2196f3; transition: width .2s; }
+
+    /* === 画面下固定バー === */
+    .bottom-bar{
+      position: fixed; left:0; right:0; bottom:0;
+      background:#fff; box-shadow: 0 -6px 18px rgba(0,0,0,.08);
+      padding: 10px max(16px, env(safe-area-inset-left))
+               calc(10px + env(safe-area-inset-bottom))
+               max(16px, env(safe-area-inset-right));
+      display:flex; gap:12px; justify-content:center; align-items:center; z-index:1000;
+    }
+    body{ padding-bottom: 120px; } /* 固定バー対策 */
+
+    @media (max-width: 560px){
+      .bottom-bar{ flex-direction: column; }
+      .btn{ width:100%; min-width:0; }
+      body{ padding-bottom: 170px; }
+    }
+
+    
+
+    /* === ライトボックス === */
+    .lightbox{ position:fixed; inset:0; background:rgba(0,0,0,.8);
+      display:flex; align-items:center; justify-content:center; z-index:9999; padding:24px;}
+    .lightbox-content{ position:relative; max-width:92vw; max-height:86vh; display:flex; flex-direction:column; align-items:center; }
+    .lightbox img{ max-width:92vw; max-height:80vh; object-fit:contain; border-radius:8px; box-shadow:0 0 10px rgba(0,0,0,.5);}
+    .lb-caption{ color:#fff; margin-top:10px; font-size:16px; }
+    .lb-btn{ position:absolute; top:50%; transform:translateY(-50%); font-size:28px; padding:16px 18px; border-radius:50%; border:none; cursor:pointer; background:rgba(33,150,243,.95); color:#fff; }
+    .lb-prev{ left:-10px; } .lb-next{ right:-10px; }
+    .lb-close{ position:absolute; top:-12px; right:-12px; font-size:20px; padding:10px 14px; border-radius:999px; background:rgba(229,57,53,.95); color:#fff; border:none; cursor:pointer; }
+  </style>
+</head>
+<body>
+
+{% verbatim %}
+  <div id="app">
+    <h1>📷 写真をアップロード</h1>
+
+    <div class="message" v-if="message">{{ message }}</div>
+    <div class="progress" v-if="progress > 0 && progress < 100">
+      <div class="bar" :style="{ width: progress + '%' }"></div>
+    </div>
+    <div v-if="progress === 100" class="message">アップロード完了！</div>
+
+    <!-- ギャラリー -->
+    <div class="gallery" v-if="photos.length">
+      <div class="card" v-for="(photo, idx) in photos" :key="photo.id">
+        <img :src="photo.file" :alt="'Photo #' + photo.id" @click="openLightbox(idx)" />
+        <div class="card-actions">
+          <button class="btn btn--outline" @click="downloadOne(photo)">保存</button>
+          <button class="btn btn--danger"  @click="removePhoto(photo.id)">削除</button>
+        </div>
+      </div>
+    </div>
+    <div v-else style="margin-top:14px; color:#666;">まだ写真がありません。</div>
+
+    <video v-if="file && file.is_video" controls width="320">
+  <source :src="file.url" type="video/mp4">
+  お使いのブラウザは video タグをサポートしていません。
+    </video>
+
+    <div class="card" v-for="(file, idx) in photos" :key="file.id">
+  <template v-if="file.is_video">
+    <video controls width="220">
+      <source :src="file.url" type="video/mp4" />
+    </video>
+  </template>
+  <template v-else>
+    <img :src="file.image" :alt="'Photo #' + file.id" @click="openLightbox(idx)" />
+  </template>
+  <div class="card-actions">
+    <button class="btn btn--outline" @click="downloadOne(file)">保存</button>
+    <button class="btn btn--danger"  @click="removePhoto(file.id)">削除</button>
+  </div>
+</div>
+
+    <!-- 画面下固定バー -->
+    <div class="bottom-bar">
+      <!-- 複数選択に変更 -->
+      <input type="file" multiple ref="fileInput" accept="image/*,video/*" @change="handleFiles" style="display:none;" />
+      <button class="btn btn--primary" @click="selectFile">写真を選んでアップロード</button>
+      <button class="btn btn--success" @click="downloadZip">写真をまとめてダウンロード（ZIP）</button>
+      <button class="btn btn--danger" @click="logout">ログアウト</button>
+    </div>
+
+    
+
+    <!-- ライトボックス -->
+    <div v-if="isLightboxOpen && currentPhoto" class="lightbox" role="dialog" aria-modal="true"
+         @click.self="closeLightbox" @touchstart="onTouchStart" @touchend="onTouchEnd">
+      <div class="lightbox-content">
+        <button class="lb-close" @click="closeLightbox">✕ とじる</button>
+        <button class="lb-btn lb-prev" @click="prevPhoto" aria-label="前の写真">‹</button>
+        <img :src="currentPhoto.is_video" :alt="'Photo #' + currentPhoto.id" />
+        <button class="lb-btn lb-next" @click="nextPhoto" aria-label="次の写真">›</button>
+        <div class="lb-caption">写真 {{ currentIndex + 1 }} / {{ photos.length }}</div>
+      </div>
+    </div>
+  </div>
+
+{% endverbatim %}
+
+  <script>
+    // ✅ Django用にCSRF設定
+    axios.defaults.withCredentials = true;
+    axios.defaults.xsrfCookieName = 'csrftoken';
+    axios.defaults.xsrfHeaderName = 'X-CSRFToken';
+
+    const { createApp, ref, onMounted, onUnmounted, computed } = Vue;
+
+    createApp({
+      setup() {
+        const message = ref('');
+        const progress = ref(0);
+        const fileInput = ref(null);
+        const photos = ref([]);
+
+        // ライトボックス
+        const isLightboxOpen = ref(false);
+        const currentIndex = ref(0);
+        const currentPhoto = computed(() => photos.value[currentIndex.value] || null);
+
+        const lockScroll = (on) => { document.body.style.overflow = on ? 'hidden' : 'auto'; };
+
+        const getCSRFToken = () => {
+          const m = document.cookie.match(/csrftoken=([^;]+)/);
+          return m ? m[1] : '';
+        };
+
+        const selectFile = () => fileInput.value?.click();
+
+        const fetchPhotos = async () => {
+          try {
+            const res = await axios.get('/api/photos/', { withCredentials: true });
+            photos.value = res.data;
+          } catch (e) { console.error('画像取得に失敗しました', e); }
+        };
+
+        const logout = () => {
+              window.location.href = "/logout/";
+        };
+
+        /* ---------- 重複スキップ付き・複数アップロード ---------- */
+
+        // ブラウザでSHA-256計算
+        const sha256File = async (file) => {
+          if (!crypto?.subtle) return null; // 古いブラウザはnull -> フォールバック
+          const buf = await file.arrayBuffer();
+          const hashBuf = await crypto.subtle.digest('SHA-256', buf);
+          return Array.from(new Uint8Array(hashBuf)).map(b=>b.toString(16).padStart(2,'0')).join('');
+        };
+
+        // 既存ハッシュを問い合わせ（存在しないor未実装なら空集合を返す）
+        const checkExists = async (hashes) => {
+          try {
+            const res = await axios.post('/api/photos/exists/', { checksums: hashes }, {
+              withCredentials: true,
+              headers: { 'X-CSRFToken': getCSRFToken() }
+            });
+            return new Set(res.data?.exists || []);
+          } catch (e) {
+            // API未実装などは全件アップロード
+            return new Set();
+          }
+        };
+
+        const handleFiles = async (e) => {
+          const files = Array.from(e.target.files || []);
+          if (!files.length) return;
+
+          message.value = '重複チェック中...';
+          progress.value = 0;
+
+          // 可能ならクライアント側で全ファイルのハッシュを作成
+          const hashes = await Promise.all(files.map(f => sha256File(f)));
+          const validHashes = hashes.some(h => h) ? hashes : []; // 1つでも取れたら使う
+          const existsSet = validHashes.length ? await checkExists(validHashes) : new Set();
+
+          // 未アップのみ抽出（ハッシュ取れない場合は全件）
+          const targets = validHashes.length
+            ? files.filter((_, i) => !existsSet.has(validHashes[i]))
+            : files;
+          const skip = validHashes.length ? (files.length - targets.length) : 0;
+
+          let ok = 0, fail = 0;
+          for (let i = 0; i < targets.length; i++) {
+            const f = targets[i];
+            const formData = new FormData();
+            formData.append('file', f);
+
+            try {
+              await axios.post('/api/photos/', formData, {
+                withCredentials: true,
+                headers: { 'X-CSRFToken': getCSRFToken() },
+                onUploadProgress: (ev) => {
+                  if (ev.total) {
+                    const per = Math.round((ev.loaded / ev.total) * 100);
+                    const overall = Math.round(((i + per/100) / Math.max(1, targets.length)) * 100);
+                    progress.value = overall;
+                  }
+                }
+              });
+              ok += 1;
+            } catch (err) {
+              console.error(err); fail += 1;
+            }
+          }
+
+          if (fileInput.value) fileInput.value.value = '';
+          progress.value = 100;
+          await fetchPhotos();
+          message.value = `アップロード完了：新規 ${ok} 件 / 重複スキップ ${skip} 件 / 失敗 ${fail} 件`;
+          setTimeout(() => progress.value = 0, 800);
+        };
+
+       
+
+
+        /* ---------- 個別操作 ---------- */
+
+        const removePhoto = async (id) => {
+          if (!confirm('この写真を削除します。よろしいですか？')) return;
+          try {
+            await axios.delete(`/api/photos/${id}/`, {
+              withCredentials: true,
+              headers: { 'X-CSRFToken': getCSRFToken() }
+            });
+            message.value = '🗑️ 削除しました'; await fetchPhotos();
+          } catch (e) { console.error(e); message.value = '削除に失敗しました'; }
+        };
+
+        const downloadZip = () => window.open('/api/photos/zip/', '_blank');
+
+        // 1枚保存
+        const downloadOne = async (photo) => {
+          try {
+            const res = await fetch(photo.image, { credentials: 'include' });
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            const base = (photo.image.split('/').pop() || `photo_${photo.id}`).split('?')[0];
+            a.href = url; a.download = base;
+            document.body.appendChild(a); a.click(); a.remove();
+            URL.revokeObjectURL(url);
+          } catch (e) { window.open(photo.image, '_blank'); }
+        };
+
+        // ライトボックス操作
+        const openLightbox = (idx) => { currentIndex.value = idx; isLightboxOpen.value = true; lockScroll(true); };
+        const closeLightbox = () => { isLightboxOpen.value = false; lockScroll(false); };
+        const prevPhoto = () => { if (photos.value.length) currentIndex.value = (currentIndex.value - 1 + photos.value.length) % photos.value.length; };
+        const nextPhoto = () => { if (photos.value.length) currentIndex.value = (currentIndex.value + 1) % photos.value.length; };
+
+        // キーボード
+        const onKeyDown = (e) => { if (!isLightboxOpen.value) return;
+          if (e.key === 'Escape') closeLightbox(); if (e.key === 'ArrowLeft') prevPhoto(); if (e.key === 'ArrowRight') nextPhoto(); };
+
+        // スワイプ
+        let sx=0, sy=0;
+        const onTouchStart = (e) => { const t=e.changedTouches[0]; sx=t.clientX; sy=t.clientY; };
+        const onTouchEnd = (e) => { const t=e.changedTouches[0]; const dx=t.clientX-sx, dy=t.clientY-sy;
+          if (Math.abs(dx)>50 && Math.abs(dy)<80) { dx>0 ? prevPhoto() : nextPhoto(); } };
+
+        onMounted(() => { fetchPhotos(); window.addEventListener('keydown', onKeyDown); });
+        onUnmounted(() => { window.removeEventListener('keydown', onKeyDown); });
+
+        return {
+          // state
+          message, progress, fileInput, photos,
+          logout,  // ✅ ここで返すようにする！
+          isLightboxOpen, currentIndex, currentPhoto,
+          // actions
+          selectFile, handleFiles, fetchPhotos, removePhoto, downloadZip, downloadOne,
+          openLightbox, closeLightbox, prevPhoto, nextPhoto, onTouchStart, onTouchEnd
+        };
+      }
+
+      
+    }).mount('#app');
+  </script>
+</body>
+</html>
